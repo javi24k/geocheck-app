@@ -1,0 +1,46 @@
+/* index.css */
+:root {
+  --primary-blue: #003366;
+  --bg-light: #f4f7f6;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  background-color: var(--bg-light);
+  /* Evita el scroll horizontal molesto en móviles */
+  overflow-x: hidden; 
+}
+
+/* Contenedor Maestro Responsivo */
+.app-container {
+  width: 100%;
+  min-height: 100vh;
+  padding: 1rem; /* Espacio para que no toque los bordes del celular */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Estilo para que tus formularios/vistas no se vean cortados */
+.responsive-card {
+  width: 100%;
+  max-width: 450px; /* Tamaño ideal para formularios de login/registro */
+  background: white;
+  border-radius: 20px;
+  padding: 2rem;
+  box-shadow: 0 10px 25px rgba(0,0,0,0.05);
+}
+
+/* Ajuste para imágenes (Logo) */
+img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
