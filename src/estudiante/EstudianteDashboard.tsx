@@ -2,262 +2,270 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { 
   doc, getDoc, setDoc, serverTimestamp, 
-  collection, query, where, getDocs, Timestamp 
+  collection, query, where, onSnapshot, orderBy 
 } from 'firebase/firestore';
 import { db } from '../services/firebaseConfig';
 import { 
-  FaCheckCircle, FaMapMarkerAlt, FaArrowLeft, 
-  FaSatelliteDish, FaExclamationTriangle, FaClock, 
-  FaUserCheck, FaUserClock, FaUserTimes 
+  FaCheckCircle, FaSatelliteDish, FaArrowLeft, FaHistory,
+  FaUserCheck, FaUserClock, FaUserTimes, FaWifi, FaChevronRight
 } from 'react-icons/fa';
 
 const EstudianteDashboard: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  
-  // Extraemos los datos del estado de navegación
   const { claseSeleccionada, usuario } = location.state || {};
   const uid = usuario?.uid;
 
-  // Estados de proceso
-  const [status, setStatus] = useState<'validando' | 'escaneando' | 'finalizado' | 'error'>('validando');
-  const [mensajeError, setMensajeError] = useState('');
+  const [status, setStatus] = useState<'escaneando' | 'finalizado' | 'error'>('escaneando');
+  const [isOnline, setIsOnline] = useState(window.navigator.onLine);
   const [estadoFinal, setEstadoFinal] = useState('');
-  
-  // Estados de estadísticas e historial
+  const [historialCompleto, setHistorialCompleto] = useState<any[]>([]);
+  const [filtroActual, setFiltroActual] = useState<string | null>(null); 
   const [stats, setStats] = useState({ presentes: 0, atrasos: 0, ausentes: 0 });
-  const [listaAsistencias, setListaAsistencias] = useState<any[]>([]);
+  const [porcentaje, setPorcentaje] = useState(0);
 
-  // 1. CARGAR HISTORIAL Y ESTADÍSTICAS
-  const cargarDatosAsistencia = useCallback(async () => {
-    if (!uid) return;
-    try {
-      const q = query(collection(db, 'asistencias'), where('estudianteId', '==', uid));
-      const querySnapshot = await getDocs(q);
-      const conteo = { presentes: 0, atrasos: 0, ausentes: 0 };
-      const asistenciasTemp: any[] = [];
-      
-      querySnapshot.forEach((doc) => {
-        const data = doc.data();
-        if (data.estado === 'Presente') conteo.presentes++;
-        else if (data.estado.includes('Atraso')) conteo.atrasos++;
-        else if (data.estado === 'Ausente') conteo.ausentes++;
-        asistenciasTemp.push({ id: doc.id, ...data });
+  // Monitor de conexión con estilo moderno
+  useEffect(() => {
+    const handleStatus = () => setIsOnline(window.navigator.onLine);
+    window.addEventListener('online', handleStatus);
+    window.addEventListener('offline', handleStatus);
+    return () => {
+      window.removeEventListener('online', handleStatus);
+      window.removeEventListener('offline', handleStatus);
+    };
+  }, []);
+
+  // Carga de datos con persistencia local
+  useEffect(() => {
+    if (!uid || !claseSeleccionada) return;
+
+    const q = query(
+      collection(db, 'asistencias'),
+      where('estudianteId', '==', uid),
+      where('sigla', '==', claseSeleccionada.sigla),
+      orderBy('fecha', 'desc')
+    );
+
+    return onSnapshot(q, (snapshot) => {
+      let p = 0, a = 0, aus = 0;
+      const data = snapshot.docs.map(doc => {
+        const d = doc.data();
+        if (d.estado === 'Presente') p++;
+        else if (d.estado === 'Atrasado') a++;
+        else if (d.estado === 'Ausente') aus++;
+        
+        return { 
+          id: doc.id, 
+          ...d,
+          fechaStr: d.fecha?.toDate().toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' })
+        };
       });
 
-      // Ordenar por fecha descendente
-      asistenciasTemp.sort((a, b) => (b.fecha as Timestamp)?.seconds - (a.fecha as Timestamp)?.seconds);
-      setStats(conteo);
-      setListaAsistencias(asistenciasTemp);
-    } catch (e) { 
-      console.error("Error al cargar historial:", e); 
-    }
-  }, [uid]);
+      setHistorialCompleto(data);
+      setStats({ presentes: p, atrasos: a, ausentes: aus });
+      const total = p + a + aus;
+      setPorcentaje(total > 0 ? Math.round(((p + a) / total) * 100) : 0);
+    });
+  }, [uid, claseSeleccionada]);
 
-  // 2. LÓGICA DE REGISTRO AUTOMÁTICO (REGLA 15s / 15min)
-  const registrarAsistencia = useCallback(async (configBeacon: any) => {
-    setStatus('escaneando');
-    
-    
-    setTimeout(async () => {
-      try {
+  const historialFiltrado = filtroActual 
+    ? historialCompleto.filter(h => h.estado === filtroActual)
+    : historialCompleto;
+
+  const registrarAsistencia = useCallback(async () => {
+    if (!uid || !claseSeleccionada || status !== 'escaneando') return;
+    try {
+      const hoy = new Date().toISOString().split('T')[0];
+      const bloqueID = claseSeleccionada.bloque.replace(/\s+/g, ''); 
+      const asistenciaID = `${uid}_${claseSeleccionada.sigla}_${bloqueID}_${hoy}`;
+      const asistenciaRef = doc(db, 'asistencias', asistenciaID);
+
+      const docSnap = await getDoc(asistenciaRef);
+      if (docSnap.exists()) {
+        setEstadoFinal(docSnap.data().estado);
+        setStatus('finalizado');
+        return;
+      }
+
+      setTimeout(async () => {
         const ahora = new Date();
-        const [hInicio, mInicio] = claseSeleccionada.bloque.split(' - ')[0].split(':').map(Number);
+        const [h, m] = claseSeleccionada.bloque.split(' - ')[0].split(':').map(Number);
+        const inicio = new Date(); inicio.setHours(h, m, 0);
+        const diff = (ahora.getTime() - inicio.getTime()) / (1000 * 60);
         
-        const fechaInicioClase = new Date();
-        fechaInicioClase.setHours(hInicio, mInicio, 0);
+        // Lógica de asistencia (Atraso después de 15m, Ausente después de 20m) [cite: 2026-01-25]
+        let est = 'Presente';
+        if (diff > 15 && diff <= 20) est = 'Atrasado';
+        else if (diff > 20) est = 'Ausente';
 
-        const diferenciaMs = ahora.getTime() - fechaInicioClase.getTime();
-        const diferenciaSegundos = diferenciaMs / 1000;
-        const diferenciaMinutos = diferenciaMs / (1000 * 60);
-        
-        // --- LÓGICA DE NEGOCIO ---
-        let estado = 'Presente';
-        if (diferenciaSegundos > 15 && diferenciaMinutos <= 15) {
-          estado = 'Presente (Atraso)';
-        } else if (diferenciaMinutos > 15) {
-          estado = 'Ausente';
-        }
-
-        const hoy = ahora.toISOString().split('T')[0];
-        const asistenciaID = `${uid}_${claseSeleccionada.sigla}_${hoy}`;
-
-        // Guardar registro del estudiante
-        await setDoc(doc(db, 'asistencias', asistenciaID), {
+        await setDoc(asistenciaRef, {
           estudianteId: uid,
-          estudianteNombre: `${usuario?.nombre || ''} ${usuario?.apellidoPaterno || ''}`,
+          estudianteNombre: `${usuario?.nombre} ${usuario?.apellidoPaterno}`,
           asignatura: claseSeleccionada.asignatura,
           sigla: claseSeleccionada.sigla,
+          bloque: claseSeleccionada.bloque,
           sala: claseSeleccionada.sala,
           fecha: serverTimestamp(),
-          estado: estado,
-          metodo: 'Proximity Beacon Scan',
-          beaconId: configBeacon?.bleName || 'BCN-PV608'
+          estado: est,
+          metodo: 'Proximity Beacon Scan'
         });
-
-        // Reporte de Salud del Beacon (Para el Admin)
-        await setDoc(doc(db, 'beacons_status', configBeacon?.bleName || 'BCN-PV608'), {
-          last_seen: serverTimestamp(),
-          current_rssi: -65,
-          battery_report: 90,
-          sala: claseSeleccionada.sala
-        }, { merge: true });
-
-        setEstadoFinal(estado);
+        setEstadoFinal(est);
         setStatus('finalizado');
-        cargarDatosAsistencia();
-      } catch (err) {
-        setMensajeError("Error de red en la sede. Reintenta.");
-        setStatus('error');
-      }
-    }, 4000);
-  }, [claseSeleccionada, uid, usuario, cargarDatosAsistencia]);
+      }, 2500);
+    } catch (err) { setStatus('error'); }
+  }, [claseSeleccionada, uid, usuario, status]);
 
-  // 3. EFECTO INICIAL DE VALIDACIÓN
-  useEffect(() => {
-    if (!claseSeleccionada || !uid) {
-      // Si no hay datos, algo salió mal en la navegación
-      navigate('/inicio');
-      return;
-    }
-
-    cargarDatosAsistencia();
-
-    const validarSalaYBeacon = async () => {
-      try {
-        const salaSnap = await getDoc(doc(db, 'salas', claseSeleccionada.sala));
-        if (salaSnap.exists()) {
-          const dataSala = salaSnap.data();
-          if (dataSala.estado === 'mantenimiento') {
-            setMensajeError("La sala PV-608 está en mantenimiento.");
-            setStatus('error');
-          } else {
-            registrarAsistencia(dataSala.beacon);
-          }
-        } else {
-          setMensajeError("Sensor de sala no configurado.");
-          setStatus('error');
-        }
-      } catch {
-        setStatus('error');
-      }
-    };
-
-    validarSalaYBeacon();
-  }, [claseSeleccionada, uid, navigate, registrarAsistencia, cargarDatosAsistencia]);
-
-  // 4. CÁLCULOS DE VISTA
-  const totalClases = stats.presentes + stats.atrasos + stats.ausentes;
-  const porcentaje = totalClases > 0 ? Math.round(((stats.presentes + stats.atrasos) / totalClases) * 100) : 100;
-
-  if (!claseSeleccionada) return null;
+  useEffect(() => { registrarAsistencia(); }, [registrarAsistencia]);
 
   return (
     <div style={styles.container}>
-      <style>{`
-        @keyframes pulse {
-          0% { transform: scale(1); opacity: 1; }
-          50% { transform: scale(1.1); opacity: 0.7; }
-          100% { transform: scale(1); opacity: 1; }
-        }
-        .pulse-icon { animation: pulse 2s infinite; }
-      `}</style>
-
-      {/* HEADER */}
-      <header style={styles.header}>
-        <button onClick={() => navigate('/inicio')} style={styles.backBtn}><FaArrowLeft /></button>
-        <h2 style={styles.headerTitle}>Panel de Asistencia</h2>
-      </header>
-
-      {/* PROGRESO */}
-      <div style={styles.chartCard}>
-        <svg width="100" height="100" viewBox="0 0 100 100">
-          <circle cx="50" cy="50" r="40" fill="none" stroke="#e2e8f0" strokeWidth="8" />
-          <circle cx="50" cy="50" r="40" fill="none" stroke={porcentaje >= 70 ? '#10b981' : '#ef4444'} 
-            strokeWidth="8" strokeDasharray="251.2" strokeDashoffset={251.2 - (251.2 * porcentaje) / 100}
-            strokeLinecap="round" transform="rotate(-90 50 50)" style={{ transition: '1s' }} />
-          <text x="50" y="55" textAnchor="middle" style={styles.chartText}>{porcentaje}%</text>
-        </svg>
-        <p style={styles.chartLabel}>Asistencia Acumulada</p>
+      {/* Navbar Moderno */}
+      <div style={styles.topNav}>
+        <button onClick={() => navigate(-1)} style={styles.backBtn}>
+          <FaArrowLeft /> Volver
+        </button>
+        <div style={isOnline ? styles.onlineDot : styles.offlineDot}>
+          <FaWifi /> {isOnline ? 'Conectado' : 'Offline'}
+        </div>
       </div>
 
-      {/* CONTADORES */}
-      <div style={styles.statsRow}>
-        <div style={styles.statBox}><FaUserCheck color="#10b981"/> <b>{stats.presentes}</b><small>Presente</small></div>
-        <div style={styles.statBox}><FaUserClock color="#f59e0b"/> <b>{stats.atrasos}</b><small>Atraso</small></div>
-        <div style={styles.statBox}><FaUserTimes color="#ef4444"/> <b>{stats.ausentes}</b><small>Ausente</small></div>
-      </div>
-
-      {/* ZONA DE ACCIÓN */}
+      {/* Card Principal: Escaneo Proximidad [cite: 2026-01-08] */}
       <div style={styles.mainCard}>
-        <h3 style={styles.subjectTitle}>{claseSeleccionada.asignatura}</h3>
-        <p style={styles.salaInfo}><FaMapMarkerAlt /> {claseSeleccionada.sala} • <FaClock /> {claseSeleccionada.bloque}</p>
+        <div style={styles.headerInfo}>
+          <h2 style={styles.title}>{claseSeleccionada?.asignatura}</h2>
+          <span style={styles.siglaBadge}>{claseSeleccionada?.sigla}</span>
+        </div>
+        <p style={styles.subtitle}>{claseSeleccionada?.sala} • {claseSeleccionada?.bloque}</p>
         
-        <div style={styles.actionZone}>
-          {status === 'escaneando' && (
-            <div style={styles.scanContent}>
-              <FaSatelliteDish className="pulse-icon" size={40} color="#003366" />
-              <p>Escaneando proximidad BLE...</p>
+        <div style={styles.statusZone}>
+          {status === 'escaneando' ? (
+            <div style={styles.loaderContainer}>
+              <div className="pulse-ring"></div>
+              <FaSatelliteDish size={32} color="#003366" />
+              <p style={styles.loadingText}>Sincronizando con Sala...</p>
             </div>
-          )}
-          {status === 'finalizado' && (
-            <div style={styles.successContent}>
-              <FaCheckCircle size={50} color={estadoFinal.includes('Ausente') ? '#ef4444' : '#10b981'} />
-              <h4 style={{margin: '10px 0'}}>Registro: {estadoFinal}</h4>
-              <button onClick={() => navigate('/inicio')} style={styles.btnFinish}>Cerrar Panel</button>
-            </div>
-          )}
-          {status === 'error' && (
-            <div style={{color: '#ef4444'}}>
-              <FaExclamationTriangle size={30} />
-              <p>{mensajeError}</p>
-              <button onClick={() => window.location.reload()} style={styles.btnFinish}>Reintentar</button>
+          ) : (
+            <div style={{...styles.resultBox, color: estadoFinal === 'Ausente' ? '#ef4444' : '#10b981'}}>
+              <FaCheckCircle size={44} />
+              <h1 style={styles.resultText}>¡{estadoFinal}!</h1>
             </div>
           )}
         </div>
       </div>
 
-      {/* HISTORIAL */}
+      {/* Panel de Estadísticas Dinámicas */}
+      <div style={styles.statsGrid}>
+        <div 
+          style={{...styles.statCircleCard, border: !filtroActual ? '2px solid #003366' : '2px solid transparent'}}
+          onClick={() => setFiltroActual(null)}
+        >
+          <div style={{...styles.circle, borderColor: porcentaje >= 75 ? '#10b981' : '#ef4444'}}>{porcentaje}%</div>
+          <span style={styles.statLabel}>Asistencia Total</span>
+        </div>
+        
+        <div style={styles.filterGroup}>
+          <button 
+            onClick={() => setFiltroActual(filtroActual === 'Presente' ? null : 'Presente')}
+            style={{...styles.filterBtn, backgroundColor: filtroActual === 'Presente' ? '#dcfce7' : '#fff'}}
+          >
+            <FaUserCheck color="#10b981" /> <span>{stats.presentes}</span>
+          </button>
+          <button 
+            onClick={() => setFiltroActual(filtroActual === 'Atrasado' ? null : 'Atrasado')}
+            style={{...styles.filterBtn, backgroundColor: filtroActual === 'Atrasado' ? '#fef3c7' : '#fff'}}
+          >
+            <FaUserClock color="#f59e0b" /> <span>{stats.atrasos}</span>
+          </button>
+          <button 
+            onClick={() => setFiltroActual(filtroActual === 'Ausente' ? null : 'Ausente')}
+            style={{...styles.filterBtn, backgroundColor: filtroActual === 'Ausente' ? '#fee2e2' : '#fff'}}
+          >
+            <FaUserTimes color="#ef4444" /> <span>{stats.ausentes}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Historial con Filtrado Moderno */}
       <div style={styles.historySection}>
-        <h4 style={styles.historyTitle}>Últimos Registros</h4>
-        {listaAsistencias.slice(0, 3).map(item => (
-          <div key={item.id} style={styles.historyItem}>
-            <div>
-              <div style={styles.histSubject}>{item.asignatura}</div>
-              <div style={styles.histDate}>{item.fecha?.toDate().toLocaleDateString()}</div>
-            </div>
-            <span style={{...styles.badge, backgroundColor: item.estado === 'Presente' ? '#dcfce7' : '#fee2e2'}}>
-              {item.estado}
-            </span>
+        <div style={styles.historyHeader}>
+          <div style={{display:'flex', alignItems:'center', gap: '10px'}}>
+            <FaHistory color="#003366" size={18} /> 
+            <h3 style={styles.sectionTitle}>
+              {filtroActual ? `Registros: ${filtroActual}s` : 'Historial Reciente'}
+            </h3>
           </div>
-        ))}
+          {filtroActual && <span style={styles.filterIndicator}>Filtrado activo</span>}
+        </div>
+        
+        <div style={styles.historyList}>
+          {historialFiltrado.length > 0 ? historialFiltrado.map((h) => (
+            <div key={h.id} style={styles.historyItem}>
+              <div style={styles.historyInfo}>
+                <p style={styles.hDate}>{h.fechaStr}</p>
+                <p style={styles.hTime}>{h.bloque}</p>
+              </div>
+              <div style={styles.itemRight}>
+                <span style={{
+                  ...styles.statusPill, 
+                  backgroundColor: h.estado === 'Presente' ? '#dcfce7' : h.estado === 'Atrasado' ? '#fef3c7' : '#fee2e2',
+                  color: h.estado === 'Presente' ? '#166534' : h.estado === 'Atrasado' ? '#92400e' : '#991b1b'
+                }}>
+                  {h.estado}
+                </span>
+                <FaChevronRight color="#cbd5e1" size={12} />
+              </div>
+            </div>
+          )) : (
+            <div style={styles.emptyCard}>
+              <p>No hay clases registradas como "{filtroActual}"</p>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
 };
 
 const styles: any = {
-  container: { padding: '20px', backgroundColor: '#F8FAFC', minHeight: '100vh', fontFamily: 'sans-serif' },
-  header: { display: 'flex', alignItems: 'center', gap: '15px', marginBottom: '20px' },
-  backBtn: { background: '#fff', border: 'none', borderRadius: '50%', width: '40px', height: '40px', boxShadow: '0 2px 8px rgba(0,0,0,0.05)', cursor: 'pointer' },
-  headerTitle: { fontSize: '18px', color: '#003366', fontWeight: 'bold' },
-  chartCard: { backgroundColor: '#fff', padding: '20px', borderRadius: '24px', textAlign: 'center', boxShadow: '0 4px 12px rgba(0,0,0,0.03)', marginBottom: '15px' },
-  chartText: { fontSize: '18px', fontWeight: 'bold', fill: '#003366' },
-  chartLabel: { fontSize: '12px', color: '#64748b', marginTop: '8px', fontWeight: '600' },
-  statsRow: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '15px' },
-  statBox: { backgroundColor: '#fff', padding: '15px', borderRadius: '20px', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '5px' },
-  mainCard: { backgroundColor: '#fff', padding: '25px', borderRadius: '24px', boxShadow: '0 10px 25px rgba(0,0,0,0.05)', textAlign: 'center' },
-  subjectTitle: { margin: 0, fontSize: '18px', color: '#003366', fontWeight: 'bold' },
-  salaInfo: { fontSize: '13px', color: '#94a3b8', margin: '8px 0' },
-  actionZone: { marginTop: '20px', paddingTop: '20px', borderTop: '1px solid #F1F5F9' },
-  btnFinish: { backgroundColor: '#003366', color: '#fff', border: 'none', padding: '12px 30px', borderRadius: '12px', marginTop: '10px', fontWeight: 'bold', cursor: 'pointer' },
-  historySection: { marginTop: '20px' },
-  historyTitle: { fontSize: '15px', color: '#64748b', marginBottom: '10px' },
-  historyItem: { backgroundColor: '#fff', padding: '15px', borderRadius: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' },
-  histSubject: { fontSize: '14px', fontWeight: 'bold', color: '#1E293B' },
-  histDate: { fontSize: '11px', color: '#94A3B8' },
-  badge: { fontSize: '10px', fontWeight: 'bold', padding: '4px 8px', borderRadius: '6px' },
-  scanContent: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px', color: '#003366', fontWeight: '600' }
+  container: { padding: '24px', backgroundColor: '#f8fafc', minHeight: '100vh', fontFamily: "'Inter', sans-serif" },
+  topNav: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' },
+  backBtn: { border: 'none', background: '#fff', padding: '10px 18px', borderRadius: '14px', color: '#0f172a', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '10px', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)', cursor: 'pointer' },
+  onlineDot: { fontSize: '12px', color: '#10b981', fontWeight: 'bold', background: '#dcfce7', padding: '6px 12px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '6px' },
+  offlineDot: { fontSize: '12px', color: '#ef4444', fontWeight: 'bold', background: '#fee2e2', padding: '6px 12px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '6px' },
+  
+  mainCard: { background: '#fff', padding: '30px', borderRadius: '32px', boxShadow: '0 20px 25px -5px rgb(0 0 0 / 0.05)', marginBottom: '24px', position: 'relative', overflow: 'hidden' },
+  headerInfo: { display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px' },
+  siglaBadge: { background: '#f1f5f9', color: '#64748b', fontSize: '10px', fontWeight: 'bold', padding: '4px 8px', borderRadius: '6px' },
+  title: { color: '#0f172a', fontSize: '20px', margin: 0, fontWeight: '800' },
+  subtitle: { color: '#94a3b8', fontSize: '14px', textAlign: 'center', marginTop: '6px' },
+  
+  statusZone: { marginTop: '25px', display: 'flex', justifyContent: 'center' },
+  loaderContainer: { textAlign: 'center', position: 'relative' },
+  loadingText: { fontSize: '13px', color: '#64748b', marginTop: '12px', fontWeight: '500' },
+  resultBox: { textAlign: 'center', animation: 'fadeIn 0.5s ease-out' },
+  resultText: { fontSize: '28px', margin: '8px 0', fontWeight: '900', letterSpacing: '-0.5px' },
+
+  statsGrid: { display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px', marginBottom: '28px' },
+  statCircleCard: { background: '#fff', padding: '20px', borderRadius: '28px', display: 'flex', flexDirection: 'column', alignItems: 'center', cursor: 'pointer', transition: 'all 0.3s ease' },
+  circle: { width: '70px', height: '70px', borderRadius: '50%', border: '6px solid', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: '800', fontSize: '18px', color: '#0f172a' },
+  statLabel: { fontSize: '12px', marginTop: '10px', color: '#64748b', fontWeight: '600' },
+  
+  filterGroup: { display: 'flex', flexDirection: 'column', gap: '10px' },
+  filterBtn: { border: 'none', padding: '12px 18px', borderRadius: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', transition: '0.2s', boxShadow: '0 2px 4px rgba(0,0,0,0.02)', fontSize: '14px', fontWeight: '700' },
+
+  historySection: { marginTop: '10px' },
+  historyHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' },
+  sectionTitle: { fontSize: '16px', color: '#0f172a', margin: 0, fontWeight: '700' },
+  filterIndicator: { fontSize: '10px', color: '#3b82f6', background: '#eff6ff', padding: '4px 10px', borderRadius: '10px', fontWeight: 'bold' },
+  
+  historyList: { display: 'flex', flexDirection: 'column', gap: '12px' },
+  historyItem: { background: '#fff', padding: '16px 20px', borderRadius: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.02)', transition: 'transform 0.2s' },
+  historyInfo: { display: 'flex', flexDirection: 'column', gap: '4px' },
+  hDate: { margin: 0, fontSize: '14px', fontWeight: '700', color: '#1e293b' },
+  hTime: { margin: 0, fontSize: '11px', color: '#94a3b8', fontWeight: '500' },
+  itemRight: { display: 'flex', alignItems: 'center', gap: '12px' },
+  statusPill: { padding: '6px 12px', borderRadius: '12px', fontSize: '11px', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.5px' },
+  emptyCard: { textAlign: 'center', padding: '40px 20px', background: '#fff', borderRadius: '24px', color: '#94a3b8', fontSize: '14px', border: '2px dashed #e2e8f0' }
 };
 
 export default EstudianteDashboard;

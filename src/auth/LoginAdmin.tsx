@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { auth, db } from '../services/firebaseConfig';
-import { signInWithEmailAndPassword, signOut } from 'firebase/auth'; // Modificación: se añade signOut
+import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { useNavigate } from 'react-router-dom';
 import logo from '../assets/logo.png'; 
@@ -11,7 +11,7 @@ const LoginPersonal: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
 
-  // Validamos que sea uno de los dos dominios permitidos en esta vista
+  // Validamos dominios institucionales permitidos
   const esProfesor = email.toLowerCase().endsWith('@profesor.duoc.cl');
   const esAdmin = email.toLowerCase().endsWith('@admin.duoc.cl');
   const emailValido = esProfesor || esAdmin;
@@ -20,38 +20,39 @@ const LoginPersonal: React.FC = () => {
     e.preventDefault();
     setError(null);
 
-    // 1. Validación de dominio para personal
     if (!emailValido) {
       setError("Use un correo válido (@profesor.duoc.cl o @admin.duoc.cl)");
       return;
     }
 
     try {
-      // 2. Intento de autenticación con Firebase Auth
       const userCredential = await signInWithEmailAndPassword(auth, email, password);
       const user = userCredential.user;
 
-      // 3. Verificación de permisos en Firestore
       const userDoc = await getDoc(doc(db, "usuarios", user.uid));
 
       if (userDoc.exists()) {
         const userData = userDoc.data();
         
-        // Verificamos que el rol sea 'administrador'
-        if (userData.rol === 2 || userData.rol === 3) {
+        // REDIRECCIÓN DIFERENCIADA POR ROL
+        if (userData.rol === 2) {
+          // Rol 2: Administrador -> Panel General
           navigate('/admin/home');
+        } else if (userData.rol === 3) {
+          // Rol 3: Docente (Ignacio / Pía) -> Panel Docente
+          navigate('/admin/docente/home');
         } else {
-          // Si el dominio es correcto pero el rol no es admin, se expulsa
+          // Si el dominio es correcto pero el rol no pertenece a personal
           await signOut(auth);
-          setError("Acceso denegado: No tienes permisos de administrador.");
+          setError("Acceso denegado: No tienes permisos de personal.");
         }
       } else {
         await signOut(auth);
-        setError("Usuario no encontrado en la base de datos de personal.");
+        setError("Usuario no encontrado en la base de datos.");
       }
 
     } catch (err: any) {
-      console.error("Error en el login admin:", err.code);
+      console.error("Error en el login:", err.code);
       if (err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') {
         setError("Correo o contraseña incorrectos.");
       } else {
@@ -109,16 +110,13 @@ const LoginPersonal: React.FC = () => {
           <p onClick={() => navigate('/admin/registro-personal')} style={styles.link}>
             ¿No tienes cuenta? Regístrate aquí
           </p>
-          
           <hr style={styles.hr} />
-          
         </div>
       </div>
     </div>
   );
 };
 
-// --- TUS ESTILOS ORIGINALES ---
 const styles = {
   container: { display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', backgroundColor: '#f4f7f9' },
   card: { backgroundColor: 'white', padding: '40px', borderRadius: '25px', boxShadow: '0 10px 30px rgba(0,0,0,0.1)', width: '100%', maxWidth: '420px', textAlign: 'center' as 'center' },

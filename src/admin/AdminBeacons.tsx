@@ -1,56 +1,48 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  collection, 
-  getDocs, 
-  doc, 
-  updateDoc, 
-  addDoc, 
-  setDoc, 
-  deleteDoc, 
-  serverTimestamp 
+  collection, getDocs, doc, updateDoc, 
+  addDoc, setDoc, deleteDoc, serverTimestamp 
 } from 'firebase/firestore'; 
 
 import { 
-  FaArrowLeft, FaExchangeAlt,  
-  FaCheckCircle, FaTools, FaBuilding, 
-  FaLayerGroup, FaChevronLeft, FaSave, FaClock, FaPlus, FaTrash, FaBluetooth, FaInfoCircle
+  FaArrowLeft, FaCheckCircle, FaBuilding, 
+  FaLayerGroup, FaChevronLeft, FaSave, FaClock, FaPlus, FaTrash, 
+  FaBluetooth, FaInfoCircle
 } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
-import { getAuth } from 'firebase/auth';
+
 import { db } from '../services/firebaseConfig'; 
+import { registrarLog } from '../services/logService'; 
+import { useAuth } from '../context/AuthContext'; 
 
 import imgVespucio from '../assets/plaza-vespucio.jpg';
 import imgBoulevard from '../assets/boulevard.jpg';
 import logoImg from '../assets/logo.png'; 
 
-import { type PrioridadLog } from '../constants/beacons.constants';
-
 const AdminBeacons: React.FC = () => {
   const navigate = useNavigate();
-  const auth = getAuth();
-  const currentUser = auth.currentUser;
+  const { usuario } = useAuth(); 
 
   const [sedeSel, setSedeSel] = useState<'vespucio' | 'boulevard' | ''>('');
   const [pisoSel, setPisoSel] = useState<number | null>(null);
   const [horariosData, setHorariosData] = useState<any[]>([]);
-  const [editando, setEditando] = useState<string | null>(null);
-  const [nuevoID, setNuevoID] = useState('');
   const [horaActual, setHoraActual] = useState(new Date());
   const [mostrarForm, setMostrarForm] = useState(false);
   const [cargando, setCargando] = useState(false);
 
-  // MODIFICACIÓN: UUID MAESTRO POR DEFECTO
+  const UUID_INSTITUCIONAL = 'D0CAE123123D0AE45645600000000000';
+
   const [nuevaSala, setNuevaSala] = useState({ 
     nombre: '', 
     bleName: '', 
-    uuid: 'D0CAE123123D0AE45645600000000000', 
     major: '', 
-    minor: '' 
+    minor: '',
+    mac: ''
   });
 
   const infraestructura: any = {
-    vespucio: { nombre: "Sede Plaza Vespucio", img: imgVespucio, pisos: [1, 5, 6, 7] },
-    boulevard: { nombre: "Sede Boulevard", img: imgBoulevard, pisos: [2, 3] }
+    vespucio: { nombre: "Sede Plaza Vespucio", img: imgVespucio, pisos: [1, 5, 6, 7], major: '1' },
+    boulevard: { nombre: "Sede Boulevard", img: imgBoulevard, pisos: [2, 3], major: '2' }
   };
 
   useEffect(() => {
@@ -66,56 +58,32 @@ const AdminBeacons: React.FC = () => {
     } catch (e) { console.error(e); }
   };
 
-  const registrarAuditoria = async (accion: string, salaInfo: any, nivelLog: PrioridadLog) => {
-    try {
-      if (!currentUser) return;
-      const sedeLimpia = sedeSel ? infraestructura[sedeSel].nombre.replace("Sede ", "") : "";
-      await addDoc(collection(db, "auditoria"), {
-        fechaHora: serverTimestamp(),
-        administrador: currentUser.uid,
-        accion: accion,
-        detalle: `Sala ${salaInfo?.sala} (BLE: ${salaInfo?.idBeacon}) - ${accion} en Piso ${pisoSel} de ${sedeLimpia}`,
-        prioridad: nivelLog,
-        nivel: nivelLog 
-      });
-    } catch (e) { console.error("Error en auditoría:", e); }
-  };
-  
   const seleccionarSede = (key: 'vespucio' | 'boulevard') => {
     setCargando(true);
-    setNuevaSala(prev => ({ ...prev, major: key === 'vespucio' ? '1' : '2' }));
+    setNuevaSala(prev => ({ ...prev, major: infraestructura[key].major }));
     setTimeout(() => {
       setSedeSel(key);
       setCargando(false);
     }, 800);
   };
 
-  const estaEnClase = (inicio: string, fin: string) => {
-    if (!inicio || !fin) return false;
-    const ahora = horaActual.getHours() * 60 + horaActual.getMinutes();
-    const [hIni, mIni] = inicio.split(':').map(Number);
-    const [hFin, mFin] = fin.split(':').map(Number);
-    return ahora >= (hIni * 60 + mIni) && ahora <= (hFin * 60 + mFin);
-  };
-
-  const gestionarMantencion = async (item: any) => {
-    try {
-      const docRef = doc(db, "horarios", item.id);
-      const nuevoEstado = item.estadoBeacon === 'mantenimiento' ? 'Activo' : 'mantenimiento';
-      await updateDoc(docRef, { estadoBeacon: nuevoEstado });
-      await registrarAuditoria("Cambio de Estado", item, "Advertencia");
-      cargarDatos();
-    } catch (e) { alert("Error al actualizar estado"); }
-  };
-
   const crearSalaManual = async () => {
-    if (!nuevaSala.nombre || !nuevaSala.bleName || !nuevaSala.major || !nuevaSala.minor) {
+    if (!nuevaSala.nombre || !nuevaSala.bleName || !nuevaSala.major || !nuevaSala.minor || !nuevaSala.mac) {
       alert("Error: Complete todos los campos técnicos del Beacon.");
       return;
     }
 
     try {
-      const dataHorario = {
+      const configTecnica = { 
+        uuid: UUID_INSTITUCIONAL,
+        major: parseInt(nuevaSala.major),
+        minor: parseInt(nuevaSala.minor),
+        bleName: nuevaSala.bleName,
+        mac: nuevaSala.mac.toUpperCase(),
+        umbral: -85 
+      };
+
+      await addDoc(collection(db, "horarios"), {
         sala: nuevaSala.nombre,
         idBeacon: nuevaSala.bleName,
         sede: sedeSel,
@@ -123,45 +91,70 @@ const AdminBeacons: React.FC = () => {
         estadoBeacon: 'Activo',
         inicio: '08:30',
         fin: '22:30',
-        configTecnica: { 
-          uuid: nuevaSala.uuid.trim().toUpperCase(),
-          major: parseInt(nuevaSala.major),
-          minor: parseInt(nuevaSala.minor),
-          bleName: nuevaSala.bleName,
-          umbral: -85 
-        }
-      };
+        configTecnica
+      });
 
-      await addDoc(collection(db, "horarios"), dataHorario);
       await setDoc(doc(db, "salas", nuevaSala.nombre), {
         nombre: nuevaSala.nombre,
         sede: sedeSel,
-        beacon: dataHorario.configTecnica,
+        beacon: configTecnica,
         estado: 'Activo',
-        actualizado: serverTimestamp()
+        telemetria: { bateria: 100, actualizado: serverTimestamp() }
       });
 
-      await registrarAuditoria("Creación Sala/Beacon", dataHorario, "General");
-      // RESET FORM CON UUID MAESTRO
-      setNuevaSala({ nombre: '', bleName: '', uuid: 'D0CAE123123D0AE45645600000000000', major: sedeSel === 'vespucio' ? '1' : '2', minor: '' });
+      // REGISTRO DE AUDITORÍA: Prioridad Medio
+      if (usuario) {
+        await registrarLog(
+          { uid: usuario.uid, nombre: `${usuario.nombre} ${usuario.apellidoPaterno || ''}`, correo: usuario.email },
+          "Vinculación Beacon",
+          `Se vinculó un nuevo dispositivo ${nuevaSala.bleName} en la sala ${nuevaSala.nombre} de la Sede ${infraestructura[sedeSel].nombre}`,
+          "Medio"
+        );
+      }
+
+      alert("✅ Dispositivo vinculado con éxito.");
+      setNuevaSala({ ...nuevaSala, nombre: '', bleName: '', minor: '', mac: '' });
       setMostrarForm(false);
       cargarDatos();
-      alert("✅ Dispositivo vinculado con éxito.");
     } catch (e) { console.error(e); }
   };
 
-  const vincularBeacon = async (id: string) => {
-    if (!nuevoID.trim()) return;
-    const item = horariosData.find(h => h.id === id);
+  const gestionarMantencion = async (item: any) => {
     try {
-      await updateDoc(doc(db, "horarios", id), { idBeacon: nuevoID });
-      await setDoc(doc(db, "salas", item.sala), { 
-        beacon: { ...item.configTecnica, bleName: nuevoID } 
-      }, { merge: true });
-      
-      await registrarAuditoria("Actualización ID Beacon", item, "Prioritario");
-      setEditando(null); setNuevoID(''); cargarDatos();
-    } catch (e) { console.error(e); }
+      const docRef = doc(db, "horarios", item.id);
+      const nuevoEstado = item.estadoBeacon === 'mantenimiento' ? 'Activo' : 'mantenimiento';
+      const fechaHoy = new Date().toLocaleDateString('es-CL');
+
+      await updateDoc(docRef, { estadoBeacon: nuevoEstado });
+      await updateDoc(doc(db, "salas", item.sala), { estado: nuevoEstado });
+
+      // REGISTRO DE AUDITORÍA: Prioridad Prioritario
+      if (usuario) {
+        await registrarLog(
+          { uid: usuario.uid, nombre: `${usuario.nombre} ${usuario.apellidoPaterno || ''}`, correo: usuario.email },
+          "Cambio de Estado",
+          `Se cambió el estado del beacon ${item.idBeacon} (Sala ${item.sala}) a ${nuevoEstado.toUpperCase()}`,
+          "Prioritario"
+        );
+      }
+
+      if (nuevoEstado === 'mantenimiento') {
+        const mensajeDocente = `Estimado docente, el registro de la sala ${item.sala} debe ser registrada de forma manual durante el día ${fechaHoy}.`;
+        const correoLimpio = item.correoDocente ? item.correoDocente.split('@')[0] : "docente";
+
+        await addDoc(collection(db, "reportes_tecnicos"), {
+          sala: item.sala,
+          docente: usuario ? `${usuario.nombre} ${usuario.apellidoPaterno || ''}` : "Administración Central",
+          correoDocente: `${correoLimpio}@profesor.duoc.cl`,
+          mensaje: "Cambio de estado: Sala en Mantención",
+          respuestaAdmin: mensajeDocente,
+          estado: 'resuelto',
+          fecha: serverTimestamp(),
+          fechaResolucion: serverTimestamp()
+        });
+      }
+      cargarDatos();
+    } catch (e) { console.error("Error:", e); }
   };
 
   const eliminarSalaConValidacion = async (item: any) => {
@@ -169,7 +162,16 @@ const AdminBeacons: React.FC = () => {
     if (confirm === item.idBeacon) {
       await deleteDoc(doc(db, "horarios", item.id));
       await deleteDoc(doc(db, "salas", item.sala));
-      await registrarAuditoria("Eliminación de Beacon", item, "Crítico");
+
+      // REGISTRO DE AUDITORÍA: Prioridad Riesgo
+      if (usuario) {
+        await registrarLog(
+          { uid: usuario.uid, nombre: `${usuario.nombre} ${usuario.apellidoPaterno || ''}`, correo: usuario.email },
+          "Eliminación Beacon",
+          `Se eliminó la sala ${item.sala} de la sede ${infraestructura[sedeSel].nombre}`,
+          "Riesgo"
+        );
+      }
       cargarDatos();
     }
   };
@@ -248,50 +250,38 @@ const AdminBeacons: React.FC = () => {
                 <button onClick={() => setMostrarForm(false)} style={styles.btnCerrarForm}>X</button>
               </div>
 
-              {/* NUEVO: BLOQUE DE INSTRUCCIONES */}
               <div style={styles.instructionCard}>
-                <FaInfoCircle size={24} color="#3730a3" style={{ marginTop: '2px' }} />
-                <div>
-                  <h4 style={styles.instructionTitle}>Instrucciones de Vinculación</h4>
-                  <p style={styles.instructionText}>
-                    1. Use la app <b>DXSmart</b> para identificar el dispositivo.<br />
-                    2. Verifique que el <b>UUID</b> coincida con el institucional indicado abajo.<br />
-                    3. El <b>Major</b> identifica la sede: <b>1 (Plaza Vespucio)</b> o <b>2 (Boulevard)</b>.<br />                   
-                    4. El <b>Minor</b> debe ser el identificador único de la sala.
-                  </p>
-                </div>
+                <FaInfoCircle size={20} color="#3730a3" />
+                <p style={styles.instructionText}>
+                  Sincronice el <b>Minor</b> y la <b>MAC</b> desde DX-Smart. UUID y Major son automáticos.
+                </p>
               </div>
 
               <div style={styles.formBody}>
                 <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:'15px'}}>
                   <div style={styles.inputGroup}>
-                    <label style={styles.label}>N° de Sala</label>
-                    <input style={styles.input} value={nuevaSala.nombre} onChange={e => setNuevaSala({...nuevaSala, nombre: e.target.value})} placeholder="Ej: 610" />
+                    <label style={styles.label}>Nombre de Sala</label>
+                    <input style={styles.input} value={nuevaSala.nombre} onChange={e => setNuevaSala({...nuevaSala, nombre: e.target.value})} placeholder="PV-608" />
                   </div>
                   <div style={styles.inputGroup}>
                     <label style={styles.label}>Nombre BLE (Hardware)</label>
-                    <input style={styles.input} value={nuevaSala.bleName} onChange={e => setNuevaSala({...nuevaSala, bleName: e.target.value})} placeholder="Ej: CP-BEACON-01" />
+                    <input style={styles.input} value={nuevaSala.bleName} onChange={e => setNuevaSala({...nuevaSala, bleName: e.target.value})} placeholder="BEACON_01" />
                   </div>
-                </div>
-
-                <div style={styles.inputGroup}>
-                  <label style={styles.label}>Proximity UUID (Institucional)</label>
-                  <input style={styles.input} value={nuevaSala.uuid} onChange={e => setNuevaSala({...nuevaSala, uuid: e.target.value.toUpperCase()})} />
                 </div>
 
                 <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:'15px'}}>
                   <div style={styles.inputGroup}>
-                    <label style={styles.label}>Major (Sede)</label>
-                    <input style={styles.input} type="number" value={nuevaSala.major} onChange={e => setNuevaSala({...nuevaSala, major: e.target.value})} />
+                    <label style={styles.label}>Minor (ID Sala)</label>
+                    <input style={styles.input} type="number" value={nuevaSala.minor} onChange={e => setNuevaSala({...nuevaSala, minor: e.target.value})} placeholder="501" />
                   </div>
                   <div style={styles.inputGroup}>
-                    <label style={styles.label}>Minor (ID Sala)</label>
-                    <input style={styles.input} type="number" value={nuevaSala.minor} onChange={e => setNuevaSala({...nuevaSala, minor: e.target.value})} />
+                    <label style={styles.label}>Dirección MAC</label>
+                    <input style={styles.input} value={nuevaSala.mac} onChange={e => setNuevaSala({...nuevaSala, mac: e.target.value})} placeholder="48:87:..." />
                   </div>
                 </div>
 
                 <button onClick={crearSalaManual} style={styles.btnSaveFull}>
-                  <FaSave /> Sincronizar Dispositivo
+                  <FaSave /> Sincronizar e Iniciar Telemetría
                 </button>
               </div>
             </div>
@@ -302,47 +292,27 @@ const AdminBeacons: React.FC = () => {
               {horariosData
                 .filter(h => h.sede === sedeSel && h.piso === pisoSel)
                 .map((item) => {
-                  const enCurso = estaEnClase(item.inicio, item.fin);
                   const esMantencion = item.estadoBeacon === 'mantenimiento';
                   return (
-                    <div key={item.id} style={{...styles.salaCardGlow, borderColor: esMantencion ? '#fca5a5' : '#00AEEF'}}>
+                    <div key={item.id} style={{...styles.salaCardGlow, borderColor: esMantencion ? '#ef4444' : '#00AEEF'}}>
                       <div style={styles.salaHeader}>
                         <h3 style={styles.salaTitle}>Sala {item.sala}</h3>
-                        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                          {enCurso && <span style={styles.tagLive}>CLASE ACTUAL</span>}
-                          <div style={esMantencion ? styles.tagMaint : styles.tagActive}>{esMantencion ? 'EN REPARACIÓN' : 'OPERATIVO'}</div>
-                          <button onClick={() => eliminarSalaConValidacion(item)} style={styles.btnDelete} title="Eliminar"><FaTrash/></button>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <div style={esMantencion ? styles.tagMaint : styles.tagActive}>{esMantencion ? 'REPARACIÓN' : 'OPERATIVO'}</div>
+                          <button onClick={() => eliminarSalaConValidacion(item)} style={styles.btnDelete}><FaTrash/></button>
                         </div>
                       </div>
-
                       <div style={styles.idBox}>
                         <FaBluetooth size={12} color="#00AEEF" /> 
-                        <span style={styles.idLabel}>BLE ID:</span>
-                        {editando === item.id ? (
-                          <input style={styles.inputEdit} value={nuevoID} onChange={e => setNuevoID(e.target.value)} autoFocus />
-                        ) : (
-                          <code style={styles.idCode}>{item.idBeacon || '---'}</code>
-                        )}
+                        <span style={styles.idLabel}>BLE: {item.idBeacon}</span>
+                        <span style={styles.idCode}>M:{item.configTecnica?.major} m:{item.configTecnica?.minor}</span>
                       </div>
-
-                      <div style={{...styles.idBox, backgroundColor: '#f1f5f9'}}>
-                        <FaTools size={12} color="#475569" />
-                        <span style={{ fontSize: '11px', fontWeight: 'bold', color: '#475569' }}>
-                          M: {item.configTecnica?.major} | m: {item.configTecnica?.minor}
-                        </span>
-                      </div>
-
                       <div style={styles.actions}>
-                        {editando === item.id ? (
-                          <button onClick={() => vincularBeacon(item.id)} style={styles.btnSaveAction}><FaSave /> Guardar</button>
-                        ) : (
-                          <button onClick={() => {setEditando(item.id); setNuevoID(item.idBeacon);}} style={styles.btnEdit}><FaExchangeAlt /> Reemplazar</button>
-                        )}
                         <button onClick={() => gestionarMantencion(item)} style={esMantencion ? styles.btnActivate : styles.btnMaint}>
                            {esMantencion ? 'Habilitar' : 'Mantención'}
                         </button>
-                        <button onClick={() => navigate('/admin/MonitorSalud', { state: { id: item.idBeacon, nombreSala: item.sala } })} style={styles.btnHealth}>
-                          <FaCheckCircle color="#10b981" /> Monitor de Salud
+                        <button onClick={() => navigate('/admin/salud', { state: { mac: item.configTecnica?.mac, sala: item.sala } })} style={styles.btnHealth}>
+                          <FaCheckCircle color="#10b981" /> Monitor Salud
                         </button>
                       </div>
                     </div>
@@ -357,7 +327,6 @@ const AdminBeacons: React.FC = () => {
 };
 
 const styles: any = {
-  // ... tus estilos previos se mantienen igual ...
   container: { padding: '40px 20px', backgroundColor: '#F8FAFC', minHeight: '100vh', fontFamily: "'Inter', sans-serif" },
   header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px', maxWidth: '1200px', margin: '0 auto 40px' },
   title: { fontSize: '26px', fontWeight: '800', color: '#003366', margin: 0 },
@@ -392,46 +361,20 @@ const styles: any = {
   salaCardGlow: { backgroundColor: '#FFF', padding: '25px', borderRadius: '20px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', gap: '15px' },
   salaHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
   salaTitle: { margin: 0, fontSize: '22px', color: '#0f172a', fontWeight: '800' },
-  tagLive: { backgroundColor: '#003366', color: '#FFF', padding: '4px 10px', borderRadius: '8px', fontSize: '10px', fontWeight: '700' },
   tagActive: { backgroundColor: '#dcfce7', color: '#166534', padding: '4px 10px', borderRadius: '8px', fontSize: '10px', fontWeight: '700' },
   tagMaint: { backgroundColor: '#fee2e2', color: '#991b1b', padding: '4px 10px', borderRadius: '8px', fontSize: '10px', fontWeight: '700' },
-  idBox: { backgroundColor: '#f8fafc', padding: '14px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '10px', border: '1px solid #f1f5f9' },
+  idBox: { backgroundColor: '#f8fafc', padding: '14px', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid #f1f5f9' },
   idLabel: { fontSize: '11px', color: '#64748b', fontWeight: '600' },
-  idCode: { fontWeight: '700', color: '#003366', fontFamily: 'monospace', fontSize: '14px' },
+  idCode: { fontWeight: '700', color: '#003366', fontSize: '11px' },
   actions: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' },
-  btnEdit: { padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#FFF', cursor: 'pointer', fontSize: '12px', fontWeight: '600' },
-  btnSaveAction: { padding: '10px', borderRadius: '10px', border: 'none', background: '#003366', color: '#FFF', cursor: 'pointer', fontWeight: '600' },
   btnMaint: { padding: '10px', borderRadius: '10px', border: 'none', background: '#f59e0b', color: '#FFF', cursor: 'pointer', fontSize: '12px', fontWeight: '600' },
   btnActivate: { padding: '10px', borderRadius: '10px', border: 'none', background: '#10b981', color: '#FFF', cursor: 'pointer', fontSize: '12px', fontWeight: '600' },
-  btnHealth: { gridColumn: 'span 2', padding: '12px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#f8fafc', cursor: 'pointer', display: 'flex', justifyContent: 'center', gap: '8px', fontWeight: '700', fontSize: '13px', color: '#1e293b' },
-  btnDelete: { background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '5px' },
+  btnHealth: { padding: '12px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#f8fafc', cursor: 'pointer', display: 'flex', justifyContent: 'center', gap: '8px', fontWeight: '700', fontSize: '12px', color: '#1e293b' },
+  btnDelete: { background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' },
   backArrowBtn: { width: '40px', height: '40px', borderRadius: '12px', border: '1px solid #e2e8f0', background: '#FFF', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' },
   dividerLine: { height: '1px', background: '#e2e8f0', margin: '20px 0 40px' },
-  inputEdit: { border: '2px solid #003366', padding: '6px', borderRadius: '8px', width: '100%', outline: 'none' },
-  
-  // ESTILOS DE INSTRUCCIONES
-  instructionCard: {
-    backgroundColor: '#eef2ff',
-    borderLeft: '5px solid #4f46e5',
-    padding: '18px',
-    borderRadius: '12px',
-    marginBottom: '20px',
-    display: 'flex',
-    gap: '15px',
-    alignItems: 'flex-start'
-  },
-  instructionTitle: {
-    margin: '0 0 5px 0',
-    fontSize: '15px',
-    fontWeight: '800',
-    color: '#3730a3'
-  },
-  instructionText: {
-    margin: 0,
-    fontSize: '13px',
-    color: '#4338ca',
-    lineHeight: '1.6'
-  }
+  instructionCard: { backgroundColor: '#eef2ff', padding: '15px', borderRadius: '12px', marginBottom: '20px', display: 'flex', gap: '10px', alignItems: 'center' },
+  instructionText: { margin: 0, fontSize: '13px', color: '#4338ca' }
 };
 
 export default AdminBeacons;

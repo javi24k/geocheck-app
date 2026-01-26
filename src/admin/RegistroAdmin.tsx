@@ -1,13 +1,56 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { auth, db } from '../services/firebaseConfig'; // Asegúrate de la ruta
+import { auth, db } from '../services/firebaseConfig';
 import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 import logo from '../assets/logo.png'; 
+import { registrarLog } from '../services/logService';
+// --- GENERADOR DE HORARIO ALEATORIO (Misma lógica que el estudiante) ---
+const generarHorarioAleatorioDocente = () => {
+  const dias = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
+  const bloques = [
+    "08:31 - 09:10", "09:11 - 09:50", "10:01 - 10:40", "10:41 - 11:20",
+    "12:11 - 12:50", "13:01 - 13:40", "13:41 - 14:20", "14:31 - 15:10",
+    "15:11 - 15:50", "16:01 - 16:40", "16:41 - 17:20", "17:31 - 18:10",
+    "18:11 - 18:50"
+  ];
+  const poolDeRamos = [
+    { nombre: "Minería de Datos", sigla: "MDY3131" },
+    { nombre: "Calidad de Software", sigla: "CSY4111" },
+    { nombre: "Arquitectura de Sistemas", sigla: "ASY4131" },
+    { nombre: "Programación Móvil", sigla: "PMY2131" }
+  ];
+  const sedes = ['vespucio', 'boulevard'];
+  let horarioFinal: any[] = [];
+  let bloquesOcupados: string[] = [];
+  
+  const seleccion = [...poolDeRamos].sort(() => 0.5 - Math.random()).slice(0, 3);
+  seleccion.forEach(ramo => {
+    let asignado = false;
+    let intentos = 0;
+    while (!asignado && intentos < 15) {
+      const dia = dias[Math.floor(Math.random() * dias.length)];
+      const idx = Math.floor(Math.random() * (bloques.length - 1));
+      const b1 = bloques[idx];
+      const b2 = bloques[idx + 1];
+      if (!bloquesOcupados.includes(`${dia}-${b1}`) && !bloquesOcupados.includes(`${dia}-${b2}`)) {
+        const sede = sedes[Math.floor(Math.random() * sedes.length)];
+        const sala = `${sede === 'vespucio' ? 'PV' : 'B'}-${Math.floor(Math.random() * 7 + 1)}0${Math.floor(Math.random() * 9 + 1)}`;
+        horarioFinal.push(
+          { asignatura: ramo.nombre, sigla: ramo.sigla, dia, edificio: sede, sala, bloque: b1 },
+          { asignatura: ramo.nombre, sigla: ramo.sigla, dia, edificio: sede, sala, bloque: b2 }
+        );
+        bloquesOcupados.push(`${dia}-${b1}`, `${dia}-${b2}`);
+        asignado = true;
+      }
+      intentos++;
+    }
+  });
+  return horarioFinal;
+};
 
 const RegistroAdmin: React.FC = () => {
   const navigate = useNavigate();
-  
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [exito, setExito] = useState(false);
   const [form, setForm] = useState({
@@ -19,7 +62,6 @@ const RegistroAdmin: React.FC = () => {
     password: '',
   });
 
-  // Validaciones
   const iniciaConMayuscula = (texto: string) => /^[A-Z]/.test(texto);
   const getValidationState = (valor: string) => {
     if (valor === '') return 'default';
@@ -29,11 +71,9 @@ const RegistroAdmin: React.FC = () => {
   const nombreState = getValidationState(form.nombre);
   const paternoState = getValidationState(form.paterno);
   const maternoState = getValidationState(form.materno);
-
   const esCorreoAdmin = form.email.toLowerCase().endsWith('@admin.duoc.cl');
   const esCorreoProfesor = form.email.toLowerCase().endsWith('@profesor.duoc.cl');
   const esCorreoValido = esCorreoAdmin || esCorreoProfesor;
-
   const tieneLargo = form.password.length >= 6;
   const tieneMayuscula = /[A-Z]/.test(form.password);
   const tieneSimbolo = /[!@#$.;_=%^&*]/.test(form.password);
@@ -59,34 +99,70 @@ const RegistroAdmin: React.FC = () => {
     setErrorMsg(null);
 
     try {
-      // 1. Crear usuario en Firebase Auth
       const res = await createUserWithEmailAndPassword(auth, form.email, form.password);
+      const emailLower = form.email.toLowerCase();
       
-      // 2. Definir Rol (2: Admin, 3: Profesor)
-      const rolAsignado = esCorreoAdmin ? 2 : 3;
+      let horarioAsignado: any[] = [];
+      const bloquesPrueba = [
+        "08:31 - 09:10", "09:11 - 09:50", "10:01 - 10:40", "10:41 - 11:20",
+        "12:11 - 12:50", "13:01 - 13:40", "13:41 - 14:20", "14:31 - 15:10",
+        "15:11 - 15:50", "16:01 - 16:40", "16:41 - 17:20", "17:31 - 18:10",
+        "18:11 - 18:50", "19:01 - 19:40", "19:41 - 20:20", "20:31 - 21:10", 
+        "21:11 - 21:50", "21:51 - 22:30"
+      ];
+      const diasPrueba = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 
-      // 3. Guardar perfil extendido en Firestore
+      if (emailLower === 'ignacio.docente@profesor.duoc.cl') {
+        horarioAsignado = diasPrueba.flatMap(dia => 
+          bloquesPrueba.slice(0, 9).map(bloque => ({
+            asignatura: "TEST SISTEMA BEACONS",
+            sigla: "TEST-608",
+            dia: dia,
+            bloque: bloque,
+            edificio: "vespucio", 
+            sala: "PV-608" 
+          }))
+        );
+      } else if (emailLower === 'pia.docente@profesor.duoc.cl') {
+        horarioAsignado = diasPrueba.flatMap(dia => 
+          bloquesPrueba.slice(9).map(bloque => ({
+            asignatura: "TEST SISTEMA BEACONS",
+            sigla: "TEST-608",
+            dia: dia,
+            bloque: bloque,
+            edificio: "vespucio", 
+            sala: "PV-608" 
+          }))
+        );
+      } else if (esCorreoProfesor) {
+        horarioAsignado = generarHorarioAleatorioDocente();
+      }
+
       await setDoc(doc(db, 'usuarios', res.user.uid), {
         nombre: form.nombre,
         apellidoPaterno: form.paterno,
         apellidoMaterno: form.materno,
         email: form.email,
         telefono: form.telefono,
-        rol: rolAsignado,
+        rol: esCorreoAdmin ? 2 : 3,
+        horario: horarioAsignado,
         tipo: esCorreoAdmin ? "Administrativo" : "Docente",
         fechaRegistro: new Date().toISOString(),
         sede: 'Plaza Vespucio'
       });
+
+      // --- LOG DE AUDITORÍA: REGISTRA NOMBRE Y FECHA ---
+      await registrarLog(
+        { uid: res.user.uid, nombre: `${form.nombre} ${form.paterno}`, correo: form.email },
+        "Registro de Personal",
+        `Nuevo perfil creado: ${form.nombre} ${form.paterno} (${esCorreoAdmin ? 'Administrador' : 'Docente'})`,
+        "Medio"
+      );
       
       setExito(true);
-      // Redirección tras 3 segundos
       setTimeout(() => navigate('/admin/login'), 3000);
     } catch (err: any) {
-      if (err.code === 'auth/email-already-in-use') {
-        setErrorMsg("Este correo ya está registrado.");
-      } else {
-        setErrorMsg("Error: " + err.message);
-      }
+      setErrorMsg(err.code === 'auth/email-already-in-use' ? "Este correo ya está registrado." : "Error: " + err.message);
     }
   };
 

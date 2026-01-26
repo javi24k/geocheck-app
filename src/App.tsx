@@ -4,7 +4,10 @@ import { auth, db } from '../src/services/firebaseConfig';
 import { onAuthStateChanged, signOut } from 'firebase/auth'; 
 import { doc, getDoc } from 'firebase/firestore';
 
-// IMPORTACIONES
+// COMPONENTE DE PROTECCIÓN CORREGIDO
+import ProtectedRoute from './components/ProtectedRoute';
+
+// IMPORTACIONES EXISTENTES
 import LoginAdmin from '../src/auth/LoginAdmin'; 
 import LoginEstudiante from '../src/auth/LoginEstudiante';
 import AdminBeacons from '../src/admin/AdminBeacons';
@@ -16,16 +19,20 @@ import RecuperarContraseña from '../src/estudiante/RecuperarContraseña';
 import MonitorSalud from '../src/admin/Monitor.salud';
 import RegistroEstudiante from '../src/estudiante/RegistroEstudiante';
 import RegistroAdmin from '../src/admin/RegistroAdmin';
-
-// NUEVAS IMPORTACIONES ESTUDIANTE
 import HorarioSemanal from './estudiante/HorarioSemanal';
 import PerfilEstudiante from './estudiante/PerfilEstudiante';
 import EstudianteDashboard from './estudiante/EstudianteDashboard';
-import AdminReports from './admin/AdminReports'; // Tu nuevo centro de reportes
+import AdminReports from './admin/AdminReports';
+import HomeDocente from './admin/docente/HomeDocente';
+import AsistenciaVivo from './admin/docente/AsistenciaVivo';
+import Buzon from './admin/docente/Buzon';
+import BuzonAdmin from './admin/BuzonAdmin';
+import PerfilDocente from './admin/docente/PerfilDocente';
+import HorarioLaboral from './admin/docente/HorarioLaboral';
+
 
 function App() {
   const [usuario, setUsuario] = useState<any>(null);
-  // const [rol, setRol] = useState<number | null>(null); // Comenta esto para quitar el error 6133
   const [cargando, setCargando] = useState(true);
 
   useEffect(() => {
@@ -33,9 +40,10 @@ function App() {
       if (user) {
         const docSnap = await getDoc(doc(db, "usuarios", user.uid));
         if (docSnap.exists()) {
-          // setRol(Number(docSnap.data().rol)); // Comenta esto también
-          setUsuario(user);
+          setUsuario({ uid: user.uid, ...docSnap.data() });
         }
+      } else {
+        setUsuario(null);
       }
       setCargando(false);
     });
@@ -47,34 +55,67 @@ function App() {
   return (
     <Router>
       <Routes>
-        {/* --- RUTAS ACCESIBLES DIRECTAMENTE PARA PRUEBAS --- */}
-        
-        {/* FLUJO ESTUDIANTE */}
+        {/* --- RUTAS PÚBLICAS Y AUTENTICACIÓN --- */}
         <Route path="/login" element={<LoginEstudiante />} />
-        <Route path="/registro-estudiante" element={<RegistroEstudiante />} />
-        <Route path="/inicio" element={<Inicio usuario={usuario} onLogout={() => signOut(auth)} />} />
-        <Route path="/perfil" element={<PerfilEstudiante uid={usuario?.uid} onLogout={() => signOut(auth)} />} />
-        <Route path="/horario" element={<HorarioSemanal />} />
-        <Route path="/dashboard-estudiante" element={<EstudianteDashboard />} />
-        <Route path="/recuperar" element={<RecuperarContraseña />} />
-
-        {/* FLUJO ADMINISTRATIVO */}
         <Route path="/admin/login" element={<LoginAdmin />} />
+        <Route path="/registro-estudiante" element={<RegistroEstudiante />} />
+        <Route path="/recuperar" element={<RecuperarContraseña />} />
         <Route path="/admin/registro-personal" element={<RegistroAdmin />} />
-        <Route path="/admin/home" element={<HomeAdmin />} />
-        <Route path="/admin/reportes" element={<AdminReports />} />
-        <Route path="/admin/perfil" element={<PerfilAdmin />} />
-        <Route path="/admin/LogAuditoria" element={<LogAuditoria />} />
-        <Route path="/admin/MonitorSalud" element={<MonitorSalud />} />
-        <Route path="/admin/AdminBeacons" element={<AdminBeacons />} />
 
-        {/* FLUJO DOCENTE*/ }
-        
+        {/* --- FLUJO INDEPENDIENTE ESTUDIANTE (ROL 1) --- */}
+        <Route path="/estudiante/*" element={
+          <ProtectedRoute rolPermitido={1} userRol={usuario?.rol}>
+            <Routes>
+              <Route path="inicio" element={<Inicio usuario={usuario} onLogout={() => signOut(auth)} />} />
+              <Route path="perfil" element={<PerfilEstudiante uid={usuario?.uid} onLogout={() => signOut(auth)} />} />
+              <Route path="horario" element={<HorarioSemanal />} />
+              <Route path="dashboard" element={<EstudianteDashboard />} />
+              <Route path="*" element={<Navigate to="inicio" />} />
+            </Routes>
+          </ProtectedRoute>
+        } />
 
-        {/* REDIRECCIONES LÓGICAS */}
-        <Route path="/" element={<Navigate to="/login" />} />
-        {/* Si escribes cualquier cosa mal, te lleva al login para no romper la app */}
-        <Route path="*" element={<Navigate to="/login" />} />
+        {/* --- FLUJO INDEPENDIENTE ADMINISTRATIVO (ROL 2) --- */}
+        <Route path="/admin/*" element={
+          <ProtectedRoute rolPermitido={2} userRol={usuario?.rol}>
+            <Routes>
+              <Route path="home" element={<HomeAdmin />} />
+              <Route path="beacons" element={<AdminBeacons />} />
+              <Route path="reportes" element={<AdminReports />} />
+              <Route path="perfil" element={<PerfilAdmin />} />
+              <Route path="auditoria" element={<LogAuditoria />} />
+              <Route path="salud" element={<MonitorSalud />} />
+              <Route path="buzon" element={<BuzonAdmin/>} />
+              <Route path="*" element={<Navigate to="home" />} />
+            </Routes>
+          </ProtectedRoute>
+        } />
+
+        {/* --- FLUJO INDEPENDIENTE DOCENTE (ROL 3) --- */}
+        <Route path="/docente/*" element={
+          <ProtectedRoute rolPermitido={3} userRol={usuario?.rol}>
+            <Routes>
+              <Route path="home" element={<HomeDocente />} />
+              <Route path="asistencia" element={<AsistenciaVivo  />} />
+              <Route path="buzon" element={<Buzon />} />
+              <Route path="perfil" element={<PerfilDocente />} />
+              <Route path="horario-laboral" element={<HorarioLaboral />} />
+              <Route path="*" element={<Navigate to="home" />} />
+            </Routes>
+          </ProtectedRoute>
+        } />
+
+        {/* --- REDIRECCIÓN INICIAL POR ROL --- */}
+        <Route path="/" element={
+          usuario ? (
+            usuario.rol === 1 ? <Navigate to="/estudiante/inicio" /> :
+            usuario.rol === 2 ? <Navigate to="/admin/home" /> :
+            usuario.rol === 3 ? <Navigate to="/docente/home" /> :
+            <Navigate to="/login" />
+          ) : <Navigate to="/login" />
+        } />
+
+        <Route path="*" element={<Navigate to="/" />} />
       </Routes>
     </Router>
   );
