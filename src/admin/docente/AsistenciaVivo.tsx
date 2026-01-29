@@ -9,7 +9,6 @@ import {
   FaInfoCircle, FaCheckCircle, FaArrowLeft, FaUserGraduate, FaHistory 
 } from 'react-icons/fa';
 
-// Interfaces para tipado de datos
 interface LocationState {
   sala: string;
   bloque: string;
@@ -24,20 +23,26 @@ interface AlumnoAsistencia {
   metodo: string;
   fechaFull: string;
   horaLlegada: string;
+  bloqueOriginal: string; // Para control interno
 }
 
 const AsistenciaVivo: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const state = location.state as LocationState || { sala: 'PV-608', bloque: '16:41 - 17:20', asignatura: 'TEST SISTEMA BEACONS' };
+  const state = location.state as LocationState;
 
   const [asistencias, setAsistencias] = useState<AlumnoAsistencia[]>([]);
 
   useEffect(() => {
+    // 1. Verificación de seguridad de parámetros
+    if (!state?.sala || !state?.bloque) return;
+
     const hoy = new Date();
     hoy.setHours(0, 0, 0, 0);
 
-    // Consulta simplificada y directa a la colección de asistencias
+    // 2. CONSULTA OPTIMIZADA:
+    // Filtramos por sala y fecha. Quitamos el filtro 'where' del bloque para evitar 
+    // que discrepancias de formato (espacios/guiones) oculten a los alumnos.
     const q = query(
       collection(db, "asistencias"),
       where("sala", "==", state.sala),
@@ -46,27 +51,48 @@ const AsistenciaVivo: React.FC = () => {
     );
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      // Normalizamos el bloque del docente (ej: "10:41-11:20") para comparar
+      const bloqueDocenteLimpio = state.bloque.replace(/\s+/g, '');
+
       const lista = snapshot.docs.map(doc => {
         const d = doc.data();
-        const fechaDT = d.fecha ? new Date(d.fecha.seconds * 1000) : new Date();
+        const fechaDT = d.fecha?.toDate() || new Date();
         
         return {
           id: doc.id,
-          nombre: d.estudianteNombre || "Estudiante",
+          // Corregido: Usamos 'estudianteNombre' que es el campo que guarda la App del Alumno
+          nombre: d.estudianteNombre || "Estudiante", 
           carrera: d.asignatura || "N/A",
           estado: d.estado || "Ausente",
           metodo: d.metodo || "Manual",
-          fechaFull: fechaDT.toLocaleDateString(),
-          horaLlegada: fechaDT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          fechaFull: fechaDT.toLocaleDateString('es-CL'),
+          horaLlegada: fechaDT.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          bloqueOriginal: d.bloque || ""
         } as AlumnoAsistencia;
+      })
+      // 3. FILTRADO POST-CONSULTA:
+      // Solo mostramos los alumnos cuyo bloque coincida con el del monitor actual
+      .filter(alumno => {
+        const bloqueAlumnoLimpio = alumno.bloqueOriginal.replace(/\s+/g, '');
+        return bloqueAlumnoLimpio === bloqueDocenteLimpio;
       });
+
       setAsistencias(lista);
     }, (error) => {
-      console.error("Error en tiempo real:", error);
+      console.error("Error en el monitor en vivo:", error);
     });
 
     return () => unsubscribe();
-  }, [state.sala]);
+  }, [state?.sala, state?.bloque]);
+
+  if (!state?.bloque) {
+    return (
+      <div style={styles.emptyState}>
+        <p>No se detectaron parámetros de clase. Por favor, regrese al horario.</p>
+        <button onClick={() => navigate('/docente/horario-laboral')} style={styles.backBtn}>Volver</button>
+      </div>
+    );
+  }
 
   return (
     <div style={styles.container}>
@@ -79,7 +105,7 @@ const AsistenciaVivo: React.FC = () => {
           <h2 style={styles.title}>Monitor en Vivo: {state.sala}</h2>
           <p style={styles.subtitle}>{state.asignatura} | {state.bloque}</p>
         </div>
-        <div style={styles.counterBadge}>Total Registros: {asistencias.length}</div>
+        <div style={styles.counterBadge}>Presentes en bloque: {asistencias.length}</div>
       </header>
 
       {/* 1. Grid Visual de Estudiantes */}
@@ -107,27 +133,31 @@ const AsistenciaVivo: React.FC = () => {
             </div>
           </div>
         )) : (
-          <div style={styles.emptyState}>📡 Esperando señales de Beacons en {state.sala}...</div>
+          <div style={styles.emptyState}>
+            📡 Escaneando proximidad... <br/> 
+            <small>Esperando que los estudiantes ingresen al bloque {state.bloque}</small>
+          </div>
         )}
       </div>
 
       {/* 2. Tabla de Registros Detallada */}
       <div style={styles.tableSection}>
-        <h3 style={styles.tableTitle}><FaHistory /> Historial de Hoy</h3>
+        <h3 style={styles.tableTitle}><FaHistory /> Detalle de Ingresos</h3>
         <div style={{ overflowX: 'auto' }}>
           <table style={styles.table}>
             <thead>
               <tr>
-                <th style={styles.th}>Fecha / Hora</th>
+                <th style={styles.th}>Hora de Registro</th>
                 <th style={styles.th}>Estudiante</th>
                 <th style={styles.th}>Estado</th>
-                <th style={styles.th}>Método de Marcaje</th>
+                <th style={styles.th}>Sede</th>
+                <th style={styles.th}>Método</th>
               </tr>
             </thead>
             <tbody>
               {asistencias.map((reg) => (
                 <tr key={reg.id} style={styles.tr}>
-                  <td style={styles.td}>{reg.fechaFull} - {reg.horaLlegada}</td>
+                  <td style={styles.td}>{reg.horaLlegada}</td>
                   <td style={styles.td}><strong>{reg.nombre}</strong></td>
                   <td style={styles.td}>
                     <span style={{
@@ -136,6 +166,7 @@ const AsistenciaVivo: React.FC = () => {
                       color: reg.estado === 'Presente' ? '#166534' : reg.estado === 'Atrasado' ? '#854d0e' : '#991b1b'
                     }}>{reg.estado}</span>
                   </td>
+                  <td style={styles.td}>{state.sala.includes('PV') ? 'Plaza Vespucio' : 'Boulevard'}</td>
                   <td style={styles.td}>{reg.metodo}</td>
                 </tr>
               ))}
@@ -147,6 +178,7 @@ const AsistenciaVivo: React.FC = () => {
   );
 };
 
+// ... (Los estilos se mantienen igual a los que proporcionaste)
 const styles: any = {
   container: { padding: '40px 20px', backgroundColor: '#f8fafc', minHeight: '100vh', fontFamily: "'Inter', sans-serif" },
   backBtn: { background: 'none', border: 'none', color: '#003366', cursor: 'pointer', fontWeight: 'bold', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px' },

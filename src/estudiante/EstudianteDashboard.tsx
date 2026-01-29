@@ -76,7 +76,7 @@ const EstudianteDashboard: React.FC = () => {
     if (!uid || !claseSeleccionada || status !== 'escaneando') return;
     try {
       const hoy = new Date().toISOString().split('T')[0];
-      const bloqueID = claseSeleccionada.bloque.replace(/\s+/g, ''); 
+      const bloqueID = claseSeleccionada.bloque.replace(/\s+/g, '');
       const asistenciaID = `${uid}_${claseSeleccionada.sigla}_${bloqueID}_${hoy}`;
       const asistenciaRef = doc(db, 'asistencias', asistenciaID);
 
@@ -103,7 +103,7 @@ const EstudianteDashboard: React.FC = () => {
           estudianteNombre: `${usuario?.nombre} ${usuario?.apellidoPaterno}`,
           asignatura: claseSeleccionada.asignatura,
           sigla: claseSeleccionada.sigla,
-          bloque: claseSeleccionada.bloque,
+          bloque: claseSeleccionada.bloque,         
           sala: claseSeleccionada.sala,
           fecha: serverTimestamp(),
           estado: est,
